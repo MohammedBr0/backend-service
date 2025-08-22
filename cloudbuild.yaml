@@ -1,0 +1,47 @@
+# Cloud Build pipeline for ad-dis-kyc
+# Builds and pushes an image to Artifact Registry.
+# Configure a trigger on your main branch.
+
+options:
+  substitutionOption: ALLOW_LOOSE
+
+substitutions:
+  _REGION: "us-central1"          # e.g., us-central1, europe-west1
+  _REPOSITORY: "addis-reg"        # Artifact Registry repo (docker format)
+  _IMAGE: "ad-dis-kyc"            # Image name
+
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'Build image'
+    args:
+      [
+        'build',
+        '-t',
+        '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPOSITORY/$_IMAGE:$SHORT_SHA',
+        '.'
+      ]
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'Push image'
+    args:
+      [
+        'push',
+        '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPOSITORY/$_IMAGE:$SHORT_SHA'
+      ]
+
+images:
+  - '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPOSITORY/$_IMAGE:$SHORT_SHA'
+
+# To deploy to Cloud Run, you can add a step like this (uncomment and adjust):
+# - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+#   id: 'Deploy to Cloud Run'
+#   entrypoint: gcloud
+#   args:
+#     [
+#       'run','deploy','ad-dis-kyc',
+#       '--image','$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPOSITORY/$_IMAGE:$SHORT_SHA',
+#       '--region','$_REGION',
+#       '--platform','managed',
+#       '--allow-unauthenticated',
+#       '--set-env-vars','PORT=3000'
+#     ]

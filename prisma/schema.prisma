@@ -1,0 +1,291 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String   @id @default(cuid())
+  userprofileId String   @unique
+  firstname     String
+  lastname      String
+  username      String   @unique
+  password      String
+  email         String   @unique
+  role          UserRole @default(TENANT_ADMIN)
+  isActive      Boolean  @default(true)
+  lastLoginAt   DateTime?
+  emailVerified Boolean  @default(false)
+  phoneNumber   String?
+  profileImage  String?
+  preferences   Json?
+  
+  // Tenant relationship
+  tenantId      String?
+  tenant        Tenant?  @relation("UserTenant", fields: [tenantId], references: [id], onDelete: SetNull)
+  
+  // Created tenants (for tenant admins) - using userprofileId as foreign key
+  createdTenants Tenant[] @relation("TenantCreator")
+  
+  // API Keys
+  apiKeys       ApiKey[]
+  
+  // Verification sessions initiated by this user
+  verificationSessions VerificationSession[]
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("users")
+}
+
+model Tenant {
+  id                      String        @id @default(cuid())
+  legal_name              String
+  company_email           String        @unique
+  country_of_registration String
+  registration_date       DateTime
+  registration_number     String
+  phone_number            String
+  doing_business_as       String?
+  status                  TenantStatus  @default(PENDING)
+  registered_address      Json
+  onboarding_complete     Boolean       @default(false)
+  
+  // Stack Auth Team ID
+  teamId                  String?
+  
+  // User relationships - using userprofileId as foreign key
+  owner                   User          @relation("TenantCreator", fields: [userprofileId], references: [userprofileId], onDelete: Cascade)
+  userprofileId           String
+  
+  // Users in this tenant
+  users                   User[]        @relation("UserTenant")
+  
+  // API Keys for this tenant
+  apiKeys                 ApiKey[]
+  
+  // Webhooks for this tenant
+  webhooks                Webhook[]
+  
+  // Verification sessions for this tenant
+  verificationSessions    VerificationSession[]
+  
+  // ID Types for this tenant
+  idTypes                 IdType[]
+  
+  // Settings and subscription
+  settings                Json?
+  subscription            Json?
+  
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+
+  @@map("tenants")
+}
+
+// ID Type Management for Ethiopia Context
+model IdType {
+  id                    String   @id @default(cuid())
+  name                  String   // e.g., "Ethiopian Passport", "National ID", "Driver's License"
+  code                  String   // e.g., "ETH_PASSPORT", "ETH_NATIONAL_ID"
+  country               String   // e.g., "Ethiopia"
+  requiresFront         Boolean  @default(true)
+  requiresBack          Boolean  @default(false)
+  requiresSelfie        Boolean  @default(true)
+  isActive              Boolean  @default(true)
+  description           String?
+  validationRules       Json?    // Custom validation rules for this ID type
+  
+  // Tenant relationship
+  tenantId              String
+  tenant                Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  // Verification sessions using this ID type
+  verificationSessions  VerificationSession[]
+  
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  // Performance indexes
+  @@index([tenantId])
+  @@index([tenantId, isActive])
+  @@index([tenantId, country])
+  @@index([tenantId, code])
+  @@index([tenantId, createdAt])
+  
+  // Unique constraint: code should be unique per tenant
+  @@unique([code, tenantId])
+  @@map("id_types")
+}
+
+model ApiKey {
+  id           String   @id @default(cuid())
+  team_id      String
+  name         String
+  key          String   @unique
+  stackAuthId  String?  // Stack Auth API key ID for matching
+  permissions  String[]
+  isActive     Boolean  @default(true)
+  lastUsedAt   DateTime?
+  expiresAt    DateTime?
+  
+  // Relationships
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId       String?
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("api_keys")
+}
+
+model Webhook {
+  id          String        @id @default(cuid())
+  name        String
+  url         String
+  events      String[]      // Array of event types this webhook listens to
+  secret      String?       // Optional secret for signature verification
+  isActive    Boolean       @default(true)
+  retryCount  Int           @default(3)
+  timeout     Int           @default(30000) // milliseconds
+  
+  // Headers for the webhook request
+  headers     Json?
+  
+  // Relationships
+  tenantId    String
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  // Webhook deliveries
+  deliveries  WebhookDelivery[]
+  
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@map("webhooks")
+}
+
+model WebhookDelivery {
+  id          String           @id @default(cuid())
+  webhookId   String
+  webhook     Webhook          @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  
+  event       String           // Event type that triggered this delivery
+  payload     Json             // The payload that was sent
+  response    Json?            // Response from the webhook endpoint
+  status      DeliveryStatus   @default(PENDING)
+  statusCode  Int?             // HTTP status code from the response
+  retryCount  Int              @default(0)
+  error       String?          // Error message if delivery failed
+  
+  scheduledAt DateTime         @default(now())
+  deliveredAt DateTime?
+  nextRetryAt DateTime?
+  
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@map("webhook_deliveries")
+}
+
+model VerificationSession {
+  id              String                @id @default(cuid())
+  sessionId       String                @unique // External session ID (e.g., session_1703123456789_abc123def)
+  sessionNumber   Int                   // Sequential session number
+  sessionToken    String                // Session token for authentication
+  workflowId      String                // Workflow ID from verification service
+  status          VerificationStatus    @default(CREATED)
+  decision        VerificationDecision? // Final decision when completed
+  vendorData      String?               // Vendor-specific data
+  metadata        Json?                 // Additional metadata
+  callback        String?               // Callback URL
+  url             String?               // Verification URL
+  
+  // Tenant relationship
+  tenantId        String
+  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  // ID Type relationship
+  idTypeId        String?
+  idType          IdType?               @relation(fields: [idTypeId], references: [id], onDelete: SetNull)
+  
+  // User who initiated the session
+  userId          String?
+  user            User?                 @relation(fields: [userId], references: [id], onDelete: SetNull)
+  
+  // Verification results
+  results         VerificationResult[]
+  
+  // Session sharing
+  shareToken      String?               // Token for sharing session
+  shareExpiresAt  DateTime?             // When share token expires
+  
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@map("verification_sessions")
+}
+
+model VerificationResult {
+  id                    String   @id @default(cuid())
+  verificationSessionId String
+  verificationSession   VerificationSession @relation(fields: [verificationSessionId], references: [id], onDelete: Cascade)
+  
+  type                 String   // Type of verification (id_verification, face_match, liveness, etc.)
+  status               String   // Status of this specific verification
+  data                 Json     // Verification result data
+  confidenceScore      Float?   // Confidence score if applicable
+  
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@map("verification_results")
+}
+
+enum UserRole {
+  TENANT_ADMIN
+  API_KEY
+  SUPER_ADMIN
+  USER
+}
+
+enum TenantStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+  RETRYING
+}
+
+enum VerificationStatus {
+  CREATED
+  STARTED
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum VerificationDecision {
+  APPROVED
+  REJECTED
+  MANUAL_REVIEW
+  PENDING
+} 
